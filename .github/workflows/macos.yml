@@ -1,0 +1,50 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Testar
+        run: swift test
+      - name: Empacotar o app universal
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          export PINGFY_VERSION="${RELEASE_TAG#v}"
+          bash scripts/build.sh --universal --zip
+          archs="$(lipo -archs dist/Pingfy.app/Contents/MacOS/Pingfy)"
+          [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pingfy-macOS
+          path: dist/Pingfy-macOS.zip
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pingfy-macOS
+      - name: Criar release no GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" Pingfy-macOS.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
